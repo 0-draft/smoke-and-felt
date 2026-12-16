@@ -18,7 +18,10 @@ import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
 
 import type { Action, ActionEvs } from "./engine/bjmath";
 import { Table, type Coach, type TableEvent, natural, spell, total, valueOf } from "./engine/game";
-import { npcAction, npcBet, npcInsurance } from "./engine/strategy";
+import { basic, npcAction, npcBet, npcInsurance } from "./engine/strategy";
+import { bestTotal, handState, isSoft } from "./engine/bjmath";
+import { Critic, handZh } from "./critic";
+import { signalPath, type Signal } from "./scene/gestures";
 import type { PriceRequest } from "./engine/pricer.worker";
 import PricerWorker from "./engine/pricer.worker?worker";
 import * as sfx from "./audio";
@@ -28,6 +31,7 @@ import { Person } from "./scene/characters";
 import {
   BET,
   DEALER_STAND,
+  SHOE,
   HUMAN,
   TABLE_Y,
   betSpot,
@@ -66,7 +70,7 @@ function load(): Saved {
     seen: [],
     stats: { hands: 0, net: 0, decisions: 0, cost: 0 },
     theme: "saloon",
-    costume: { saloon: "outlaw", speakeasy: "don" },
+    costume: { saloon: "outlaw", speakeasy: "don", city: "highroller" },
     lastBet: [25],
     odds: false,
     sound: true,
@@ -200,7 +204,7 @@ let theme: Theme = THEMES[saved.theme] ?? THEMES.saloon;
 const costumeFor = (t: Theme): Costume => t.costumes.find((c) => c.id === saved.costume[t.id]) ?? t.costumes[0];
 const regularAt = (seat: number): Regular | undefined => theme.regulars.find((r) => r.seat === seat);
 /** What the table calls them: "The Professor" is Professor, "Doc Halloway" is Doc. */
-const nick = (r: Regular | undefined) => r?.name.replace(/^The /, "").split(" ")[0] ?? "";
+const nick = (r: Regular | undefined) => r?.name.replace(/^(The|Uncle) /, "").split(" ")[0] ?? "";
 
 function chair(t: Theme): THREE.Group {
   const g = new THREE.Group();
@@ -268,7 +272,7 @@ async function buildWorld(t: Theme): Promise<World> {
     return p?.smokeFrom ? p.smokeFrom.getWorldPosition(new THREE.Vector3()) : null;
   });
 
-  const dealer = Person.create({ ...t.dealer, extraColor: "#111" }, 1.74).then((p) => {
+  const dealer = Person.create({ ...t.dealer, extraColor: "#111" }, 1.66).then((p) => {
     p.root.position.set(DEALER_STAND.x, 0, DEALER_STAND.z);
     p.play("Idle");
     group.add(p.root);
@@ -299,6 +303,7 @@ async function enterRoom(t: Theme) {
   world.chips.setRack(table.bankroll);
   world.table.setDiscardHeight(table.seen.length);
   npcBets = null;
+  critic = new Critic();
   ui.loading.classList.add("done");
   if (saved.sound && navigator.userActivation?.hasBeenActive) sfx.ambient(t.id);
 }
@@ -338,7 +343,12 @@ function applyView() {
   }
   // In the first-person seat, your own hat would fill the screen.
   // Seen from your own seat, your own hat would fill the screen; at the door, it is the point.
-  if (world?.player) world.player.root.visible = view === "door" || view === "overhead";
+  // From the seat itself there is no body to see; from just above it, the
+  // head (and hat) would fill the screen, so only the shoulders and arms stay.
+  if (world?.player) {
+    world.player.root.visible = view !== "seat";
+    world.player.hideHead(view === "shoulder");
+  }
 }
 
 window.addEventListener("pointermove", (e) => {
@@ -462,6 +472,7 @@ for (const b of document.querySelectorAll<HTMLButtonElement>(".room")) {
     if (t.id === theme.id) return;
     saved.theme = t.id;
     save();
+    theme = t;
     renderDoor();
     await enterRoom(t);
   };
@@ -625,10 +636,48 @@ async function playRegulars() {
     await wait(450 + Math.random() * 450);
     const o = table.options();
     const a = npcAction(r?.style ?? "book", spot.cards.map(valueOf), valueOf(table.up!), { double: o.double, split: o.split, surrender: o.surrender }, Math.random);
+    await handSignal(spot.seat, a, table.active);
     const { events } = table.act(a);
     if (a !== "hit" && a !== "stand") say(`${r?.name ?? "Seat " + spot.seat} ${a === "double" ? "doubles down" : a === "split" ? "splits" : "surrenders"}.`, 1600);
     await run(events);
   }
+}
+
+// ---- Hand signals and the critic ---------------------------------------------
+
+const personAt = (seat: number) => (seat === HUMAN ? world?.player : world?.regulars.get(seat)) ?? null;
+
+/** The signal a player makes for `action` on the hand at `spot`. */
+async function handSignal(seat: number, action: Signal, spot = -1) {
+  const p = personAt(seat);
+  if (!p) return;
+  const { k, n } = spot >= 0 ? table.placeOf(spot) : { k: 0, n: 1 };
+  await p.signal(signalPath(action, seat, k, n), action === "hit" || action === "stand" ? 950 : 1200);
+}
+
+let critic = new Critic();
+const criticSeat = () => theme.regulars.find((r) => r.critic);
+
+function scold(line: ReturnType<Critic["judge"]>) {
+  const r = criticSeat();
+  if (!line || !r) return;
+  say(`${r.name}: 「${line.zh}」 ${line.en}`, 4200);
+  if (line.heat === 2) {
+    void handSignal(r.seat, "slam").then(() => sfx.chip(2));
+  } else if (line.heat === 1) void handSignal(r.seat, "wave-off");
+}
+
+/** How the critic says your hand, in both languages. */
+function handWords(cards: readonly string[]) {
+  const v = cards.map((c) => valueOf(c as Parameters<typeof valueOf>[0]));
+  const [hard, ace] = handState(v);
+  const t = bestTotal(hard, ace);
+  const soft = isSoft(hard, ace);
+  const pair = v.length === 2 && v[0] === v[1];
+  return {
+    zh: handZh(v, t, soft),
+    en: pair ? `Pair of ${v[0] === 1 ? "aces" : `${v[0]}s`}` : soft ? `Soft ${t}` : String(t),
+  };
 }
 
 // ---- Animating the engine's events ----------------------------------------
@@ -645,7 +694,13 @@ async function run(events: TableEvent[]) {
         break;
       case "card": {
         sfx.card();
-        void w.dealer?.gesture("Interact", "Idle");
+        {
+          // The dealer's hand follows the card out of the shoe.
+          const to = e.to === "player" ? playerCard(e.seat, table.placeOf(e.spot).k, table.placeOf(e.spot).n, 0) : dealerCard(dealerCards.length);
+          const from = new THREE.Vector3(0.45, TABLE_Y + 0.08, SHOE.z + 0.1);
+          const dest = new THREE.Vector3(to.x, TABLE_Y + 0.04, to.z);
+          void w.dealer?.signal((t) => from.clone().lerp(dest, Math.min(1, t * 1.6)), 520);
+        }
         if (e.to === "player") {
           handCards[e.spot] ??= [];
           const c = handCards[e.spot].length;
@@ -729,9 +784,12 @@ async function settle(e: Extract<TableEvent, { type: "settle" }>) {
   await wait(500);
   sfx.chip(4);
   await w.chips.settle(e.spots, e.insurance, table.bankroll);
-  // One of the regulars has something to say about their own hand.
+  // The critic blames you first; otherwise one of the regulars talks about their own hand.
+  const cr = criticSeat();
+  const blame = cr ? critic.settle(e.spots.some((s) => s.seat === cr.seat && (s.result === "lost" || s.result === "bust"))) : null;
   const loud = e.spots.filter((s) => s.seat !== HUMAN && (s.result === "blackjack" || Math.abs(s.net) >= 50));
-  if (loud.length) {
+  if (blame) scold(blame);
+  else if (loud.length) {
     const s = pick(loud);
     quip(s.seat, s.result === "blackjack" ? "bj" : s.net > 0 ? "win" : "lose");
   }
@@ -845,9 +903,14 @@ async function act(action: Action) {
     const spot = table.spots[table.active];
     const up = table.up!;
     const what = `${spell(spot.cards)} v ${up[0] === "T" ? "10" : up[0]}`;
+    const o = table.options();
+    const book = basic(spot.cards.map(valueOf), valueOf(up), { double: o.double, split: o.split, surrender: o.surrender });
+    const words = handWords(spot.cards);
+    showOdds(null);
+    await handSignal(HUMAN, action, table.active);
     const { events, coach } = table.act(action, evs);
     if (coach) ledgerCoach(coach, what);
-    showOdds(null);
+    if (criticSeat()) scold(critic.judge(action, book, words, valueOf(up) === 1 ? "A" : String(valueOf(up))));
     await run(events);
     await turn();
   });
@@ -861,6 +924,7 @@ async function insurance(take: boolean) {
     for (const r of theme.regulars) others[r.seat] = npcInsurance(r.style, tc);
     const { events, coach } = table.decideInsurance(take, others);
     ledgerCoach(coach, "Insurance");
+    if (criticSeat()) scold(critic.insurance(take));
     await run(events);
     await turn();
   });
@@ -1033,4 +1097,4 @@ enterRoom(theme).catch((err) => {
 });
 
 // For the console and for tests.
-Object.assign(window, { __sf: { table, camera, scene, get world() { return world; }, THREE } });
+Object.assign(window, { __sf: { table, camera, scene, get world() { return world; }, THREE, handSignal } });

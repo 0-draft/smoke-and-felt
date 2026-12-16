@@ -81,7 +81,7 @@ export function shuffle() {
   }
 }
 
-export function ambient(kind: "saloon" | "speakeasy") {
+export function ambient(kind: "saloon" | "speakeasy" | "city") {
   stopAmbient();
   const c = ac();
   if (!c || !master) return;
@@ -90,12 +90,38 @@ export function ambient(kind: "saloon" | "speakeasy") {
   src.loop = true;
   const lp = c.createBiquadFilter();
   lp.type = "lowpass";
-  lp.frequency.value = kind === "saloon" ? 500 : 280;
+  lp.frequency.value = kind === "saloon" ? 500 : kind === "city" ? 900 : 280;
   const g = c.createGain();
-  g.gain.value = kind === "saloon" ? 0.05 : 0.04;
+  g.gain.value = kind === "saloon" ? 0.05 : kind === "city" ? 0.035 : 0.04;
   src.connect(lp).connect(g).connect(master);
   src.start();
   ambience = [src, g];
+  if (kind === "city") {
+    // Slot machines somewhere across the floor: a little rising chime now and then.
+    const cg = c.createGain();
+    cg.gain.value = 0.025;
+    cg.connect(master);
+    ambience.push(cg);
+    const chime = () => {
+      if (!ambience.includes(cg) || !ctx || !master) return;
+      const t0 = c.currentTime;
+      const root = [523.25, 587.33, 659.25, 783.99][Math.floor(Math.random() * 4)];
+      for (let i = 0; i < 4; i++) {
+        const o = c.createOscillator();
+        const e = c.createGain();
+        o.type = "triangle";
+        o.frequency.value = root * [1, 1.25, 1.5, 2][i];
+        e.gain.setValueAtTime(0, t0 + i * 0.09);
+        e.gain.linearRampToValueAtTime(1, t0 + i * 0.09 + 0.01);
+        e.gain.exponentialRampToValueAtTime(0.001, t0 + i * 0.09 + 0.35);
+        o.connect(e).connect(cg);
+        o.start(t0 + i * 0.09);
+        o.stop(t0 + i * 0.09 + 0.4);
+      }
+      setTimeout(chime, 2500 + Math.random() * 6000);
+    };
+    setTimeout(chime, 1500);
+  }
   if (kind === "speakeasy") {
     // Record crackle: sparse clicks.
     const crackle = c.createBufferSource();

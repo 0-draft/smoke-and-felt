@@ -1,13 +1,13 @@
 /**
  * The room around the table: walls, floor, the lamp over the felt, a bar, and
- * the smoke. Two dressings from one builder; nothing here is downloaded except
- * the revolver on the bar.
+ * the smoke. Three dressings from one builder; nothing here is downloaded
+ * except the revolver on the saloon's bar.
  */
 
 import * as THREE from "three";
 import { loadModel } from "./characters";
 import { TABLE_Y } from "./layout";
-import { brickTexture, plankTexture, wallpaperTexture } from "./textures";
+import { brickTexture, carpetTexture, plankTexture, wallpaperTexture } from "./textures";
 import type { Theme } from "./themes";
 
 const W = 11;
@@ -118,11 +118,12 @@ export interface Room {
 export function buildRoom(theme: Theme): Room {
   const group = new THREE.Group();
   const saloon = theme.id === "saloon";
+  const city = theme.id === "city";
 
   // ---- Floor, walls, ceiling ---------------------------------------------
-  const floorTex = plankTexture(theme.floor[0], theme.floor[1], 8);
-  floorTex.repeat.set(4, 4);
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, D), new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.8 }));
+  const floorTex = theme.floorKind === "carpet" ? carpetTexture(theme.floor[0], theme.floor[1]) : plankTexture(theme.floor[0], theme.floor[1], 8);
+  floorTex.repeat.set(theme.floorKind === "carpet" ? 12 : 4, theme.floorKind === "carpet" ? 12 : 4);
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, D), new THREE.MeshStandardMaterial({ map: floorTex, roughness: theme.floorKind === "carpet" ? 1 : 0.8 }));
   floor.rotation.x = -Math.PI / 2;
   floor.receiveShadow = true;
   group.add(floor);
@@ -147,10 +148,12 @@ export function buildRoom(theme: Theme): Room {
     group.add(m);
   }
   // Wainscot / dado rail.
-  const dado = new THREE.MeshStandardMaterial({ color: saloon ? "#3a2412" : "#1a1210", roughness: 0.6 });
+  const dado = city
+    ? new THREE.MeshStandardMaterial({ color: "#b8913f", metalness: 0.9, roughness: 0.3 })
+    : new THREE.MeshStandardMaterial({ color: saloon ? "#3a2412" : "#1a1210", roughness: 0.6 });
   for (const [x, z, ry, w] of walls) {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(w, 1.0, 0.04), dado);
-    m.position.set(x, 0.5, z);
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, city ? 0.06 : 1.0, 0.04), dado);
+    m.position.set(x, city ? 1.0 : 0.5, z);
     m.rotation.y = ry;
     m.translateZ(0.02);
     group.add(m);
@@ -159,11 +162,31 @@ export function buildRoom(theme: Theme): Room {
   ceiling.rotation.x = Math.PI / 2;
   ceiling.position.y = H;
   group.add(ceiling);
-  const beamMat = new THREE.MeshStandardMaterial({ color: saloon ? "#2b1a0e" : "#120c0a", roughness: 0.8 });
-  for (let x = -W / 2 + 1; x < W / 2; x += 1.8) {
-    const beam = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.22, D), beamMat);
-    beam.position.set(x, H - 0.11, 0);
-    group.add(beam);
+  if (city) {
+    // A coffered ceiling with a grid of downlights.
+    const glow = new THREE.MeshStandardMaterial({ color: "#fff3dc", emissive: "#fff3dc", emissiveIntensity: 2.5 });
+    const disc = new THREE.CircleGeometry(0.09, 20);
+    for (let x = -W / 2 + 0.9; x < W / 2; x += 1.4)
+      for (let z = -D / 2 + 0.9; z < D / 2; z += 1.4) {
+        if (Math.hypot(x, z) < 1.4) continue;
+        const d = new THREE.Mesh(disc, glow);
+        d.rotation.x = Math.PI / 2;
+        d.position.set(x, H - 0.01, z);
+        group.add(d);
+      }
+    const coffer = new THREE.MeshStandardMaterial({ color: "#2a2018", roughness: 0.7 });
+    for (let x = -W / 2 + 0.2; x < W / 2; x += 1.4) {
+      const b = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.16, D), coffer);
+      b.position.set(x, H - 0.08, 0);
+      group.add(b);
+    }
+  } else {
+    const beamMat = new THREE.MeshStandardMaterial({ color: saloon ? "#2b1a0e" : "#120c0a", roughness: 0.8 });
+    for (let x = -W / 2 + 1; x < W / 2; x += 1.8) {
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.22, D), beamMat);
+      beam.position.set(x, H - 0.11, 0);
+      group.add(beam);
+    }
   }
 
   // ---- The lamp over the table ------------------------------------------
@@ -186,6 +209,25 @@ export function buildRoom(theme: Theme): Room {
     const shade = new THREE.Mesh(lathe([[0.06, 0.2], [0.32, 0.04], [0.34, 0.02]]), new THREE.MeshStandardMaterial({ color: "#e8dcc0", roughness: 0.6, side: THREE.DoubleSide }));
     shade.position.y = -0.05;
     lampGroup.add(shade);
+  } else if (city) {
+    // A crystal chandelier: brass rings hung with drops.
+    const crystal = new THREE.MeshPhysicalMaterial({ color: "#ffffff", roughness: 0.02, transmission: 0.8, thickness: 0.02, ior: 1.9, transparent: true, opacity: 0.9, emissive: "#fff3dc", emissiveIntensity: 0.25 });
+    const drop = new THREE.OctahedronGeometry(0.022, 0);
+    drop.scale(1, 1.8, 1);
+    for (const [r, y, n] of [[0.42, -0.02, 28], [0.3, 0.1, 20], [0.17, 0.22, 12]] as const) {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(r, 0.008, 6, 48), brass);
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = y;
+      lampGroup.add(ring);
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2;
+        for (let k = 0; k < 2; k++) {
+          const d = new THREE.Mesh(drop, crystal);
+          d.position.set(Math.cos(a) * r, y - 0.05 - k * 0.055, Math.sin(a) * r);
+          lampGroup.add(d);
+        }
+      }
+    }
   } else {
     const shade = new THREE.Mesh(
       lathe([[0.05, 0.22], [0.12, 0.2], [0.42, 0.0], [0.44, -0.02]]),
@@ -215,12 +257,12 @@ export function buildRoom(theme: Theme): Room {
   // A little light that is not the lamp, so the room is not black.
   const fill = new THREE.HemisphereLight(theme.ambient, "#1a0f08", theme.ambientIntensity);
   group.add(fill);
-  const back = new THREE.PointLight(saloon ? "#ff9b4a" : "#6f86ff", saloon ? 6 : 4, 8, 1.6);
+  const back = new THREE.PointLight(saloon ? "#ff9b4a" : city ? "#ffd8a0" : "#6f86ff", saloon ? 6 : city ? 8 : 4, 8, 1.6);
   back.position.set(-3, 2.4, -3.4);
   group.add(back);
 
   // ---- The bar along the back wall ---------------------------------------
-  const barWood = new THREE.MeshPhysicalMaterial({ color: saloon ? "#5a3318" : "#2a1812", roughness: 0.45, clearcoat: 0.7 });
+  const barWood = new THREE.MeshPhysicalMaterial({ color: saloon ? "#5a3318" : city ? "#1a1412" : "#2a1812", roughness: 0.45, clearcoat: 0.7 });
   const counter = new THREE.Mesh(new THREE.BoxGeometry(4.2, 1.1, 0.6), barWood);
   counter.position.set(-2.2, 0.55, -D / 2 + 1.5);
   counter.castShadow = counter.receiveShadow = true;
@@ -259,7 +301,7 @@ export function buildRoom(theme: Theme): Room {
     group.add(stool);
   }
   // A revolver left on the bar (Quaternius, CC0).
-  loadModel("revolver").then((src) => {
+  if (saloon) loadModel("revolver").then((src) => {
     const gun = src.clone();
     const box = new THREE.Box3().setFromObject(gun);
     const size = box.getSize(new THREE.Vector3());
@@ -304,6 +346,70 @@ export function buildRoom(theme: Theme): Room {
     const sun = new THREE.PointLight("#ffd08a", 5, 5, 1.5);
     sun.position.set(W / 2 - 0.4, 1.4, -1.5);
     group.add(sun);
+  } else if (city) {
+    // The casino floor behind: slot machines in banks, gold pillars, a big screen.
+    const screenTex = (hue: number) => {
+      const c = document.createElement("canvas");
+      c.width = 64;
+      c.height = 96;
+      const ctx = c.getContext("2d")!;
+      const g = ctx.createLinearGradient(0, 0, 0, 96);
+      g.addColorStop(0, `hsl(${hue},90%,55%)`);
+      g.addColorStop(1, `hsl(${(hue + 40) % 360},90%,30%)`);
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 64, 96);
+      ctx.fillStyle = "rgba(255,255,255,0.85)";
+      for (let i = 0; i < 3; i++) ctx.fillRect(6 + i * 19, 40, 14, 22);
+      ctx.fillStyle = "#ffd75a";
+      ctx.font = "bold 14px sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("777", 32, 20);
+      const t = new THREE.CanvasTexture(c);
+      t.colorSpace = THREE.SRGBColorSpace;
+      return t;
+    };
+    const cabinet = new THREE.MeshStandardMaterial({ color: "#1c1c22", metalness: 0.6, roughness: 0.35 });
+    const bank = (x0: number, z: number, ry: number, n: number, parent: THREE.Object3D = group) => {
+      for (let i = 0; i < n; i++) {
+        const m = new THREE.Group();
+        const body = new THREE.Mesh(new THREE.BoxGeometry(0.62, 1.5, 0.6), cabinet);
+        body.position.y = 0.75;
+        const tex = screenTex((i * 47 + Math.round(x0 * 31)) % 360);
+        const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.7), new THREE.MeshStandardMaterial({ map: tex, emissive: "#ffffff", emissiveMap: tex, emissiveIntensity: 1.4 }));
+        screen.position.set(0, 1.1, 0.301);
+        const topper = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.18, 0.5), new THREE.MeshStandardMaterial({ color: "#ffcf5a", emissive: "#ffb020", emissiveIntensity: 1.2 }));
+        topper.position.y = 1.6;
+        m.add(body, screen, topper);
+        m.position.set(x0 + i * 0.66, 0, z);
+        m.rotation.y = ry;
+        parent.add(m);
+      }
+    };
+    bank(0.9, -D / 2 + 0.4, 0, 6);
+    // A row along the left wall, facing in.
+    const left = new THREE.Group();
+    bank(-1.6, 0, 0, 5, left);
+    left.rotation.y = Math.PI / 2;
+    left.position.set(-W / 2 + 0.45, 0, 0);
+    group.add(left);
+    const gold = new THREE.MeshStandardMaterial({ color: "#c9a24a", metalness: 1, roughness: 0.25 });
+    for (const [x, z] of [[-3.4, -2.6], [3.4, -2.6], [-3.4, 2.8], [3.4, 2.8]]) {
+      const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, H, 24), gold);
+      pillar.position.set(x, H / 2, z);
+      pillar.castShadow = true;
+      group.add(pillar);
+    }
+    const led = sign("HANEUL CITY", "CASINO · 24 HOURS", 2.4, 0.7, "#0b0d18", "#ffd36a", "'Avenir Next','Helvetica Neue',sans-serif");
+    const lm = led.material as THREE.MeshStandardMaterial;
+    lm.emissive = new THREE.Color("#ffd36a");
+    lm.emissiveMap = lm.map;
+    lm.emissiveIntensity = 1.3;
+    led.position.set(W / 2 - 0.03, 2.5, -0.8);
+    led.rotation.y = -Math.PI / 2;
+    group.add(led);
+    const warm = new THREE.PointLight("#ffd36a", 3, 4, 1.8);
+    warm.position.set(W / 2 - 0.8, 2.3, -0.8);
+    group.add(warm);
   } else {
     // Neon-ish sign and a gramophone.
     const neon = sign("MEMBERS ONLY", "knock twice", 1.4, 0.45, "#130b0d", "#ff5a7a", "'Futura','Avenir Next',sans-serif");
@@ -336,13 +442,14 @@ export function buildRoom(theme: Theme): Room {
     }
   }
 
-  const smoke = new Smoke(saloon ? 160 : 240, saloon ? "#e8d5b8" : "#c8c8d8");
+  // The resort is not smoke-free, but its air handlers are better than a saloon's.
+  const smoke = new Smoke(saloon ? 160 : city ? 70 : 240, saloon ? "#e8d5b8" : city ? "#e8e2d8" : "#c8c8d8");
   group.add(smoke.points);
 
   let base = theme.lampIntensity;
   const flicker = (t: number) => {
     // Oil flickers; a bulb hums steady with a rare dip.
-    lamp.intensity = saloon ? base * (0.93 + 0.05 * Math.sin(t * 7.3) + 0.03 * Math.sin(t * 17.1)) : base * (Math.sin(t * 0.5) > 0.995 ? 0.7 : 1);
+    lamp.intensity = city ? base : saloon ? base * (0.93 + 0.05 * Math.sin(t * 7.3) + 0.03 * Math.sin(t * 17.1)) : base * (Math.sin(t * 0.5) > 0.995 ? 0.7 : 1);
   };
 
   return { group, lamp, smoke, flicker };

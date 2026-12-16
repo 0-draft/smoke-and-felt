@@ -74,7 +74,7 @@ export const BET = (() => {
   return { x: p.x, z: p.z, r: BET_R };
 })();
 
-const handOffset = (k: number, n: number) => (k - (n - 1) / 2) * SPLIT_SPACING;
+export const handOffset = (k: number, n: number) => (k - (n - 1) / 2) * SPLIT_SPACING;
 
 /** Card `c` of a seat's hand `k` (of `n`): cascading up and to the right. */
 export function playerCard(seat: number, k: number, n: number, c: number): P3 {

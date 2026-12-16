@@ -196,6 +196,17 @@ export function makeHat(kind: HatKind, color: string, band: string): THREE.Group
       add(new THREE.TorusGeometry(0.54, 0.025, 8, 48), ribbon, 0.08).rotation.x = Math.PI / 2;
       break;
     }
+    case "cap": {
+      const crownMesh = add(new THREE.SphereGeometry(0.56, 40, 20, 0, Math.PI * 2, 0, Math.PI / 2), felt);
+      crownMesh.scale.set(1, 0.62, 1.04);
+      add(new THREE.SphereGeometry(0.06, 12, 8), ribbon, 0.34);
+      // The bill: a flat, slightly curved half-disc out the front.
+      const bill = add(new THREE.CylinderGeometry(0.5, 0.5, 0.025, 32, 1, false, -Math.PI / 2, Math.PI), ribbon);
+      bill.scale.set(1, 1, 0.9);
+      bill.position.set(0, 0.02, 0.36);
+      bill.rotation.x = 0.12;
+      break;
+    }
     default:
       return null;
   }
@@ -378,6 +389,25 @@ export class Person {
           at(neck ?? chest, g, 0, b.neckY - w * 0.08, b.frontAt(b.neckY - w * 0.08) + 0.004);
           break;
         }
+        case "shades": {
+          const g = new THREE.Group();
+          const glass = new THREE.MeshPhysicalMaterial({ color: "#0b0b0d", roughness: 0.05, metalness: 0.6, clearcoat: 1 });
+          for (const sx of [-1, 1]) {
+            const lens = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.13, w * 0.12, w * 0.03, 20), glass);
+            lens.rotation.x = Math.PI / 2;
+            lens.scale.set(1.15, 1, 0.8);
+            lens.position.x = sx * w * 0.17;
+            g.add(lens);
+            const arm = new THREE.Mesh(new THREE.BoxGeometry(w * 0.02, w * 0.02, w * 0.5), mat("#111", 0.4));
+            arm.position.set(sx * w * 0.32, 0, -w * 0.25);
+            g.add(arm);
+          }
+          const bridge = new THREE.Mesh(new THREE.BoxGeometry(w * 0.12, w * 0.02, w * 0.02), mat("#111", 0.4));
+          g.add(bridge);
+          at(head, g, b.head.cx, b.head.bottom + hh * 0.52, b.head.front + w * 0.01);
+          this.headParts.push(g);
+          break;
+        }
         case "pocketsquare": {
           const sq = new THREE.Mesh(new THREE.ConeGeometry(w * 0.07, w * 0.1, 3), mat(ex, 0.6));
           sq.rotation.x = Math.PI;
@@ -387,6 +417,14 @@ export class Person {
         }
       }
     }
+
+    // The right arm, for hand signals. three.js drops the dot from bone names.
+    const arm = (n: string) => bone(`${n}R`) ?? bone(`${n}.R`) ?? bone(`${n}_R`);
+    const upper = arm("UpperArm");
+    const lower = arm("LowerArm");
+    const hand = arm("Palm") ?? arm("Wrist");
+    if (upper && lower && hand) this.arm = { upper, lower, hand };
+    this.headScale = head.scale.clone();
 
     // Animations.
     this.mixer = new THREE.AnimationMixer(model);
@@ -431,9 +469,86 @@ export class Person {
 
   update(dt: number) {
     this.mixer?.update(dt);
+    if (this.head && this.headScale) {
+      if (this.headHidden) this.head.scale.setScalar(1e-4);
+      else this.head.scale.copy(this.headScale);
+    }
+    const s = this.signalling;
+    if (s && this.arm) {
+      s.t = Math.min(1, s.t + (dt * 1000) / s.ms);
+      // Reach in, do the signal, put the hand back.
+      const w = smooth(0, 0.18, s.t) * (1 - smooth(0.82, 1, s.t));
+      if (w > 0) this.reach(s.path(s.t), w);
+      if (s.t >= 1) {
+        this.signalling = null;
+        s.done();
+      }
+    }
   }
 
   setHeadVisible(v: boolean) {
     for (const o of this.headParts) o.visible = v;
   }
+
+  /** Shrink the head (and the hat on it) away: for a camera just above it. */
+  hideHead(hidden: boolean) {
+    this.headHidden = hidden;
+  }
+
+  /**
+   * Make a hand signal: the right hand follows `path(t)` (world space, t from
+   * 0 to 1) over `ms`, blended in and out over the animation underneath.
+   */
+  signal(path: (t: number) => THREE.Vector3, ms = 1100): Promise<void> {
+    this.signalling?.done();
+    if (!this.arm) return Promise.resolve();
+    return new Promise((done) => (this.signalling = { path, ms, t: 0, done }));
+  }
+
+  private arm: { upper: THREE.Object3D; lower: THREE.Object3D; hand: THREE.Object3D } | null = null;
+  private headScale: THREE.Vector3 | null = null;
+  private headHidden = false;
+  private signalling: { path: (t: number) => THREE.Vector3; ms: number; t: number; done: () => void } | null = null;
+
+  /** Two-bone IK: shoulder and elbow turned so the palm lands on `target`. */
+  private reach(target: THREE.Vector3, w: number) {
+    const { upper, lower, hand } = this.arm!;
+    this.root.updateMatrixWorld(true);
+    const A = upper.getWorldPosition(new THREE.Vector3());
+    const B = lower.getWorldPosition(new THREE.Vector3());
+    const C = hand.getWorldPosition(new THREE.Vector3());
+    const l1 = A.distanceTo(B);
+    const l2 = B.distanceTo(C);
+    const toT = target.clone().sub(A);
+    const d = THREE.MathUtils.clamp(toT.length(), Math.abs(l1 - l2) + 1e-3, (l1 + l2) * 0.995);
+    const dir = toT.normalize();
+    // The elbow drops and points out to the side, as a seated arm's does.
+    const out = new THREE.Vector3(-1, 0, 0).transformDirection(this.root.matrixWorld);
+    const pole = new THREE.Vector3(0, -1, 0).addScaledVector(out, 0.6);
+    pole.addScaledVector(dir, -pole.dot(dir)).normalize();
+    const a = (l1 * l1 - l2 * l2 + d * d) / (2 * d);
+    const h = Math.sqrt(Math.max(0, l1 * l1 - a * a));
+    const E = A.clone().addScaledVector(dir, a).addScaledVector(pole, h);
+    turn(upper, B.clone().sub(A), E.clone().sub(A), w);
+    upper.updateMatrixWorld(true);
+    const B2 = lower.getWorldPosition(new THREE.Vector3());
+    const C2 = hand.getWorldPosition(new THREE.Vector3());
+    const T = A.clone().addScaledVector(dir, d);
+    turn(lower, C2.sub(B2), T.sub(B2), w);
+    lower.updateMatrixWorld(true);
+  }
+}
+
+const smooth = (a: number, b: number, x: number) => {
+  const t = THREE.MathUtils.clamp((x - a) / (b - a), 0, 1);
+  return t * t * (3 - 2 * t);
+};
+
+/** Rotate `bone` so the world vector `from` points along `to`, by weight `w`. */
+function turn(bone: THREE.Object3D, from: THREE.Vector3, to: THREE.Vector3, w: number) {
+  if (from.lengthSq() < 1e-10 || to.lengthSq() < 1e-10) return;
+  const q = new THREE.Quaternion().setFromUnitVectors(from.normalize(), to.normalize());
+  const pq = bone.parent!.getWorldQuaternion(new THREE.Quaternion());
+  const local = pq.clone().invert().multiply(q).multiply(pq).multiply(bone.quaternion);
+  bone.quaternion.slerp(local, w);
 }

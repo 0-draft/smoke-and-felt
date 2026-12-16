@@ -444,3 +444,45 @@ export function wallpaperTexture(base: string, stripe: string): THREE.CanvasText
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   return t;
 }
+
+/** Casino carpet: a dark ground with a busy repeat of medallions and scrolls. */
+export function carpetTexture(ground: string, figure: string): THREE.CanvasTexture {
+  const [c, ctx] = canvas(512, 512);
+  ctx.fillStyle = ground;
+  ctx.fillRect(0, 0, 512, 512);
+  ctx.strokeStyle = figure;
+  ctx.fillStyle = figure;
+  ctx.lineWidth = 5;
+  for (const [cx, cy] of [[128, 128], [384, 384], [384, 128], [128, 384]]) {
+    const big = (cx + cy) % 512 === 256;
+    ctx.globalAlpha = big ? 0.75 : 0.45;
+    // A medallion: rings and eight petals.
+    for (const r of big ? [70, 52] : [38]) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      const r = big ? 34 : 20;
+      ctx.beginPath();
+      ctx.ellipse(cx + Math.cos(a) * r, cy + Math.sin(a) * r, big ? 14 : 8, big ? 6 : 4, a, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  // Scrolls between them.
+  ctx.globalAlpha = 0.3;
+  ctx.lineWidth = 4;
+  for (let i = 0; i < 4; i++) {
+    const x = (i % 2) * 256 + 256;
+    const y = Math.floor(i / 2) * 256;
+    ctx.beginPath();
+    ctx.moveTo(x - 60, y);
+    ctx.bezierCurveTo(x - 30, y - 50, x + 30, y + 50, x + 60, y);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+  const t = toTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return t;
+}

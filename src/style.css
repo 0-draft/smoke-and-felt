@@ -29,6 +29,18 @@ body[data-theme="speakeasy"] {
   --radius: 0;
 }
 
+body[data-theme="city"] {
+  --ink: #f3ead6;
+  --paper: #10141f;
+  --paper-2: #1a2030;
+  --accent: #d9b45a;
+  --accent-ink: #10141f;
+  --gold: #d9b45a;
+  --display: "Avenir Next", "Helvetica Neue", "Gill Sans", sans-serif;
+  --body: "Avenir Next", "Helvetica Neue", sans-serif;
+  --radius: 8px;
+}
+
 * {
   box-sizing: border-box;
 }
@@ -117,6 +129,11 @@ body[data-theme="saloon"] .panel {
     radial-gradient(ellipse at 80% 90%, rgba(90, 50, 20, 0.18), transparent 50%),
     var(--paper);
   border: 1px solid #b89a6a;
+}
+
+body[data-theme="city"] .panel {
+  border: 1px solid color-mix(in srgb, var(--gold) 60%, transparent);
+  background: linear-gradient(160deg, rgba(40, 48, 72, 0.96), rgba(16, 20, 31, 0.97));
 }
 
 body[data-theme="speakeasy"] .panel {
