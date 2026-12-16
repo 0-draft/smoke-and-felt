@@ -1,0 +1,24 @@
+{
+  "name": "smoke-and-felt",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Blackjack at a 3D table, dressed for a Wild West saloon or a speakeasy back room.",
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "@types/three": "^0.187.0",
+    "three": "^0.187.0"
+  }
+}
