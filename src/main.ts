@@ -176,11 +176,10 @@ function resize() {
   composer.setSize(w, h);
   camera.aspect = w / h;
   // Narrow screens need a wider lens to keep the felt in view.
-  camera.fov = w / h < 1 ? 66 : w / h < 1.4 ? 52 : 44;
+  camera.fov = (w / h < 1 ? 66 : w / h < 1.4 ? 52 : 44) * (view === "shoulder" ? 1.35 : 1);
   camera.updateProjectionMatrix();
 }
 window.addEventListener("resize", resize);
-resize();
 
 // ---------------------------------------------------------------------------
 // The world for the chosen room
@@ -225,18 +224,22 @@ function chair(t: Theme): THREE.Group {
   return g;
 }
 
+/** Rocketbox clips (people.json): a player's, sitting at a table; the dealer's, standing. */
+const SEATED = ["sit_idle", "sit_breathe", "sit_waiting", "sit_thoughtful", "sit_shrug"];
+const STANDING = ["stand_idle", "stand_talk", "stand_wave"];
+
 /** Sit a person in seat `s`: facing the dealer, hips on the chair. */
 async function seatPerson(w: World, s: number, dress: Costume | Regular): Promise<Person> {
-  const p = await Person.create(dress, 1.76);
+  const p = await Person.create(dress, 1.78, SEATED);
   const c = chairAt(s);
   p.root.position.set(c.x, 0, c.z);
   p.root.rotation.y = personYaw(s);
-  p.play("Man_Sitting", 0);
+  p.play("sit_idle", 0);
   // Start everyone at a different point in the loop, so they do not breathe in unison.
   p.update(Math.random() * 2);
   w.group.add(p.root);
   p.root.updateMatrixWorld(true);
-  const hips = (p.root.getObjectByName("Hips") ?? p.root).getWorldPosition(new THREE.Vector3());
+  const hips = (p.hips ?? p.root).getWorldPosition(new THREE.Vector3());
   // The chair's back is behind the hips, so the seat centre is a little toward the table.
   const toward = new THREE.Vector3(-c.x, 0, -0.42 - c.z).normalize().multiplyScalar(0.02);
   p.root.position.x += c.x + toward.x - hips.x;
@@ -272,9 +275,9 @@ async function buildWorld(t: Theme): Promise<World> {
     return p?.smokeFrom ? p.smokeFrom.getWorldPosition(new THREE.Vector3()) : null;
   });
 
-  const dealer = Person.create({ ...t.dealer, extraColor: "#111" }, 1.66).then((p) => {
+  const dealer = Person.create({ ...t.dealer, extraColor: "#111" }, 1.68, STANDING).then((p) => {
     p.root.position.set(DEALER_STAND.x, 0, DEALER_STAND.z);
-    p.play("Idle");
+    p.play("stand_idle");
     group.add(p.root);
     w.dealer = p;
   });
@@ -314,6 +317,7 @@ async function enterRoom(t: Theme) {
 
 type View = "shoulder" | "seat" | "overhead" | "door";
 let view: View = "door";
+resize();
 const camTarget = { pos: new THREE.Vector3(), look: new THREE.Vector3() };
 const camNow = { pos: new THREE.Vector3(2.2, 1.7, 3), look: new THREE.Vector3(0, 1, 0) };
 const pointer = new THREE.Vector2();
@@ -324,8 +328,8 @@ function applyView() {
     case "shoulder":
       // High over the right shoulder: your rack, the circle and the dealer all in frame.
       // From just above your own head: the neighbours sit too close for a shoulder shot.
-      camTarget.pos.set(p.x, 2.2, p.z + 0.5);
-      camTarget.look.set(0, TABLE_Y + 0.1, BET.z - 0.6);
+      camTarget.pos.set(p.x, 1.78, p.z - 0.02);
+      camTarget.look.set(0, TABLE_Y + 0.1, BET.z - 0.7);
       break;
     case "seat":
       camTarget.pos.set(p.x, 1.3, p.z - 0.2);
@@ -345,6 +349,7 @@ function applyView() {
   // Seen from your own seat, your own hat would fill the screen; at the door, it is the point.
   // From the seat itself there is no body to see; from just above it, the
   // head (and hat) would fill the screen, so only the shoulders and arms stay.
+  resize();
   if (world?.player) {
     world.player.root.visible = view !== "seat";
     world.player.hideHead(view === "shoulder");
@@ -410,6 +415,19 @@ function placeLabels() {
 // Loop
 // ---------------------------------------------------------------------------
 
+/** Now and then someone at the table fidgets: a breath, a look round, a thought. */
+let nextFidget = 4;
+function fidget(dt: number) {
+  nextFidget -= dt;
+  if (nextFidget > 0 || !world) return;
+  nextFidget = 3 + Math.random() * 6;
+  const people = [...world.regulars.values()];
+  const p = people[Math.floor(Math.random() * people.length)];
+  if (p && !p.busy) void p.gesture(pick(["sit_breathe", "sit_waiting", "sit_thoughtful"]), "sit_idle");
+}
+
+/** For the console: hold the camera wherever it was put. */
+const debug = { freezeCamera: false };
 const timer = new THREE.Timer();
 const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 if (reduceMotion) setSpeed(0.35);
@@ -422,6 +440,7 @@ renderer.setAnimationLoop((time) => {
     world.dealer?.update(dt);
     world.player?.update(dt);
     for (const p of world.regulars.values()) p.update(dt);
+    fidget(dt);
     world.room.smoke.update(dt);
     world.room.flicker(time / 1000);
   }
@@ -431,8 +450,10 @@ renderer.setAnimationLoop((time) => {
   const wantPos = camTarget.pos.clone().add(new THREE.Vector3(pointer.x * sway, pointer.y * sway * 0.5, 0));
   camNow.pos.lerp(wantPos, k);
   camNow.look.lerp(camTarget.look, k);
-  camera.position.copy(camNow.pos);
-  camera.lookAt(camNow.look);
+  if (!debug.freezeCamera) {
+    camera.position.copy(camNow.pos);
+    camera.lookAt(camNow.look);
+  }
   grain.uniforms.time.value = (time / 1000) % 100;
   composer.render();
   placeLabels();
@@ -486,7 +507,7 @@ $("sit").onclick = () => {
   view = "shoulder";
   applyView();
   say(theme.lines.welcome, 4200);
-  void world?.dealer?.gesture("Wave", "Idle");
+  void world?.dealer?.gesture("stand_wave", "stand_idle");
   void regularsBet();
   refresh();
 };
@@ -652,7 +673,8 @@ async function handSignal(seat: number, action: Signal, spot = -1) {
   const p = personAt(seat);
   if (!p) return;
   const { k, n } = spot >= 0 ? table.placeOf(spot) : { k: 0, n: 1 };
-  await p.signal(signalPath(action, seat, k, n), action === "hit" || action === "stand" ? 950 : 1200);
+  const pose = ({ hit: "tap", stand: "flat", double: "point", split: "vee", surrender: "point", slam: "fist", "wave-off": "flat" } as const)[action];
+  await p.signal(signalPath(action, seat, k, n), action === "hit" || action === "stand" ? 1000 : 1300, pose);
 }
 
 let critic = new Critic();
@@ -699,7 +721,7 @@ async function run(events: TableEvent[]) {
           const to = e.to === "player" ? playerCard(e.seat, table.placeOf(e.spot).k, table.placeOf(e.spot).n, 0) : dealerCard(dealerCards.length);
           const from = new THREE.Vector3(0.45, TABLE_Y + 0.08, SHOE.z + 0.1);
           const dest = new THREE.Vector3(to.x, TABLE_Y + 0.04, to.z);
-          void w.dealer?.signal((t) => from.clone().lerp(dest, Math.min(1, t * 1.6)), 520);
+          void w.dealer?.signal((t) => from.clone().lerp(dest, Math.min(1, t * 1.6)), 520, "flat");
         }
         if (e.to === "player") {
           handCards[e.spot] ??= [];
@@ -788,6 +810,12 @@ async function settle(e: Extract<TableEvent, { type: "settle" }>) {
   const cr = criticSeat();
   const blame = cr ? critic.settle(e.spots.some((s) => s.seat === cr.seat && (s.result === "lost" || s.result === "bust"))) : null;
   const loud = e.spots.filter((s) => s.seat !== HUMAN && (s.result === "blackjack" || Math.abs(s.net) >= 50));
+  // The regulars who lost shrug it off.
+  for (const sp of e.spots) {
+    if (sp.seat !== HUMAN && (sp.result === "lost" || sp.result === "bust") && Math.random() < 0.6) {
+      void w.regulars.get(sp.seat)?.gesture("sit_shrug", "sit_idle");
+    }
+  }
   if (blame) scold(blame);
   else if (loud.length) {
     const s = pick(loud);
@@ -1097,4 +1125,4 @@ enterRoom(theme).catch((err) => {
 });
 
 // For the console and for tests.
-Object.assign(window, { __sf: { table, camera, scene, get world() { return world; }, THREE, handSignal } });
+Object.assign(window, { __sf: { table, camera, scene, get world() { return world; }, THREE, handSignal, debug } });

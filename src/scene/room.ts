@@ -254,6 +254,13 @@ export function buildRoom(theme: Theme): Room {
   lamp.shadow.radius = 4;
   group.add(lamp, lamp.target);
 
+  // Light thrown back up off the felt onto the dealer's face.
+  const bounce = new THREE.SpotLight(theme.felt, 2.2, 2.2, Math.PI / 5, 0.8, 1.5);
+  bounce.color.lerp(new THREE.Color(theme.lamp), 0.6);
+  bounce.position.set(0, TABLE_Y + 0.05, -0.1);
+  bounce.target.position.set(0, 1.55, -0.85);
+  group.add(bounce, bounce.target);
+
   // A little light that is not the lamp, so the room is not black.
   const fill = new THREE.HemisphereLight(theme.ambient, "#1a0f08", theme.ambientIntensity);
   group.add(fill);

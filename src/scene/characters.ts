@@ -1,7 +1,7 @@
 /**
- * People: Quaternius's CC0 men (see CREDITS.md), recoloured per costume, with
- * hats and props made here and parented to their bones so they move with the
- * animation.
+ * People: Microsoft Rocketbox avatars (MIT, see CREDITS.md), photographed
+ * faces and a full Biped rig down to the finger joints, with hats and props
+ * made here and parented to their bones so they move with the animation.
  *
  * Nothing about a model's size or proportions is hard-coded: after loading, the
  * skinned vertices are measured in the bind pose to find the top and width of
@@ -19,10 +19,13 @@ loader.setMeshoptDecoder(MeshoptDecoder);
 
 const cache = new Map<string, Promise<THREE.Group & { animations: THREE.AnimationClip[] }>>();
 
+/** Rocketbox avatars live in public/people (scripts/fetch-people.mjs); props in public/models. */
+const isPerson = (name: string) => /^(Business|Male|Female)_/.test(name);
+
 export function loadModel(name: string): Promise<THREE.Group & { animations: THREE.AnimationClip[] }> {
   let p = cache.get(name);
   if (!p) {
-    p = loader.loadAsync(`${import.meta.env.BASE_URL}models/${name}.glb`).then((g) => {
+    p = loader.loadAsync(`${import.meta.env.BASE_URL}${isPerson(name) ? "people" : "models"}/${name}.glb`).then((g) => {
       const scene = g.scene as THREE.Group & { animations: THREE.AnimationClip[] };
       scene.animations = g.animations;
       return scene;
@@ -31,6 +34,45 @@ export function loadModel(name: string): Promise<THREE.Group & { animations: THR
   }
   return p;
 }
+
+const clips = new Map<string, Promise<THREE.AnimationClip>>();
+
+/** One of the Rocketbox clips; every avatar shares the Biped skeleton, so any clip fits any body. */
+export function loadClip(name: string): Promise<THREE.AnimationClip> {
+  let p = clips.get(name);
+  if (!p) {
+    p = loader.loadAsync(`${import.meta.env.BASE_URL}people/${name}.glb`).then((g) => {
+      const clip = g.animations[0];
+      clip.name = name;
+      return clip;
+    });
+    clips.set(name, p);
+  }
+  return p;
+}
+
+/** Bone names in the Rocketbox (3ds Max Biped) rig, as three.js spells them. */
+const BIP = {
+  hips: "Bip01_Pelvis",
+  chest: "Bip01_Spine2",
+  neck: "Bip01_Neck",
+  head: "Bip01_Head",
+  nose: "Bip01_MNose",
+  upper: "Bip01_R_UpperArm",
+  lower: "Bip01_R_Forearm",
+  hand: "Bip01_R_Hand",
+};
+
+/** Finger curl per signal: thumb, index, middle, ring, little (0 straight .. 1 closed), and spread. */
+export type HandPose = "rest" | "flat" | "point" | "tap" | "vee" | "fist";
+const POSES: Record<HandPose, { curl: [number, number, number, number, number]; spread: number }> = {
+  rest: { curl: [0.2, 0.25, 0.3, 0.35, 0.4], spread: 0 },
+  flat: { curl: [0.05, 0, 0, 0, 0], spread: 0.1 },
+  point: { curl: [0.7, 0, 0.95, 0.95, 0.95], spread: 0 },
+  tap: { curl: [0.6, 0, 0.05, 0.9, 0.9], spread: -0.05 },
+  vee: { curl: [0.7, 0, 0, 0.95, 0.95], spread: 0.45 },
+  fist: { curl: [0.8, 1, 1, 1, 1], spread: 0 },
+};
 
 // --------------------------------------------------------------------------
 // Measuring
@@ -140,8 +182,9 @@ function crown(profile: [number, number][], dent: number, pinch: number) {
 
 export function makeHat(kind: HatKind, color: string, band: string): THREE.Group | null {
   const g = new THREE.Group();
-  const felt = mat(color, 0.9);
-  const ribbon = mat(band, 0.6);
+  // Both sides: a hat seen from above shows the inside of its brim and crown.
+  const felt = mat(color, 0.9, { side: THREE.DoubleSide });
+  const ribbon = mat(band, 0.6, { side: THREE.DoubleSide });
   const add = (geo: THREE.BufferGeometry, m: THREE.Material, y = 0) => {
     const mesh = new THREE.Mesh(geo, m);
     mesh.position.y = y;
@@ -243,7 +286,6 @@ export interface Cigar {
 
 export interface Dress {
   body: string;
-  colors: Record<string, string>;
   hat: HatKind;
   hatColor: string;
   bandColor: string;
@@ -262,15 +304,17 @@ export class Person {
   /** Meshes above the neck, hidden in the first-person camera. */
   headParts: THREE.Object3D[] = [];
 
-  static async create(dress: Dress, height: number): Promise<Person> {
+  /** The hips, for putting a seated person on a chair. */
+  hips: THREE.Object3D | null = null;
+
+  static async create(dress: Dress, height: number, clipNames: string[]): Promise<Person> {
     const p = new Person();
-    await p.build(dress, height);
+    await p.build(dress, height, clipNames);
     return p;
   }
 
-  private async build(dress: Dress, height: number) {
-    const src = await loadModel(dress.body);
-    // Each Person gets its own copy so two people can wear different colours.
+  private async build(dress: Dress, height: number, clipNames: string[]) {
+    const [src, ...clipList] = await Promise.all([loadModel(dress.body), ...clipNames.map(loadClip)]);
     const model = clone(src) as THREE.Group;
     model.traverse((o) => {
       const m = o as THREE.Mesh;
@@ -278,20 +322,33 @@ export class Person {
       m.castShadow = true;
       m.receiveShadow = true;
       m.frustumCulled = false; // skinned bounds do not follow the animation
-      const recolor = (mm: THREE.Material) => {
+      const fix = (mm: THREE.Material) => {
         const c = (mm as THREE.MeshStandardMaterial).clone();
-        const want = dress.colors[c.name];
-        if (want) c.color.set(want);
-        c.roughness = Math.max(c.roughness, 0.7);
+        if (c.transparent || c.alphaTest > 0 || /opacity/i.test(c.name)) {
+          // Hair cards and lashes: soft edges, drawn after the head and tested against it.
+          c.transparent = true;
+          c.alphaTest = 0.05;
+          c.side = THREE.DoubleSide;
+          c.depthWrite = false;
+        }
         c.metalness = 0;
         return c;
       };
-      m.material = Array.isArray(m.material) ? m.material.map(recolor) : recolor(m.material);
+      m.material = Array.isArray(m.material) ? m.material.map(fix) : fix(m.material);
     });
 
-    // Stand it at the requested height, feet on y = 0.
     this.root.add(model);
     model.updateMatrixWorld(true);
+    const bone = (name: string) => model.getObjectByName(name) ?? undefined;
+    // Face +z, whatever way the export left the body: the nose says which way is front.
+    {
+      const h = bone(BIP.head)!.getWorldPosition(new THREE.Vector3());
+      const n = bone(BIP.nose)?.getWorldPosition(new THREE.Vector3());
+      if (n) model.rotation.y -= Math.atan2(n.x - h.x, n.z - h.z);
+      model.updateMatrixWorld(true);
+    }
+
+    // Stand it at the requested height, feet on y = 0.
     const box = new THREE.Box3().setFromObject(model, true);
     const s = height / (box.max.y - box.min.y);
     model.scale.multiplyScalar(s);
@@ -301,11 +358,11 @@ export class Person {
     model.position.x -= (box2.min.x + box2.max.x) / 2;
     model.updateMatrixWorld(true);
 
-    const bone = (name: string) => model.getObjectByName(name) ?? undefined;
-    const head = bone("Head")!;
-    const neck = bone("Neck");
-    const chest = bone("Chest") ?? bone("Torso") ?? neck ?? head;
+    const head = bone(BIP.head)!;
+    const neck = bone(BIP.neck);
+    const chest = bone(BIP.chest) ?? neck ?? head;
     this.head = head;
+    this.hips = bone(BIP.hips) ?? null;
     const b = measure(model, head, neck);
     const w = b.head.width;
     const hh = b.head.top - b.head.bottom;
@@ -320,12 +377,22 @@ export class Person {
 
     const hat = makeHat(dress.hat, dress.hatColor, dress.bandColor);
     if (hat) {
-      hat.scale.setScalar(w * 1.02);
+      hat.scale.setScalar(w * 0.92);
       const y = dress.hat === "visor" ? b.head.top - hh * 0.3 : b.head.top - hh * (dress.hat === "newsboy" ? 0.18 : 0.26);
       hat.rotation.x = dress.hat === "visor" ? 0.18 : -0.06;
       at(head, hat, b.head.cx, y, b.head.cz - (dress.hat === "visor" ? 0 : w * 0.02));
       this.headParts.push(hat);
     }
+
+    // The face, from its own bones: the eyes and the lips.
+    const wp = (n: string) => bone(n)?.getWorldPosition(new THREE.Vector3());
+    const eyeL = wp("Bip01_LEye");
+    const eyeR = wp("Bip01_REye");
+    const eyes = eyeL && eyeR ? eyeL.clone().add(eyeR).multiplyScalar(0.5) : new THREE.Vector3(b.head.cx, b.head.bottom + hh * 0.52, b.head.front - w * 0.1);
+    const eyeGap = eyeL && eyeR ? eyeL.distanceTo(eyeR) : w * 0.34;
+    const lipU = wp("Bip01_MUpperLip");
+    const lipB = wp("Bip01_MBottomLip");
+    const mouth = lipU && lipB ? lipU.clone().add(lipB).multiplyScalar(0.5) : new THREE.Vector3(b.head.cx, b.head.bottom + hh * 0.2, b.head.front - w * 0.05);
 
     const ex = dress.extraColor ?? "#a31d1d";
     for (const e of dress.extras) {
@@ -363,13 +430,13 @@ export class Person {
           tip.position.z = w * 0.42;
           g.add(tip);
           g.rotation.set(0.25, 0.35, 0);
-          at(head, g, b.head.cx + w * 0.12, b.head.bottom + hh * 0.2, b.head.front - w * 0.08);
+          at(head, g, mouth.x + eyeGap * 0.35, mouth.y, mouth.z + eyeGap * 0.1);
           this.smokeFrom = tip;
           this.headParts.push(g);
           break;
         }
         case "moustache": {
-          const m = new THREE.Mesh(new THREE.TorusGeometry(w * 0.13, w * 0.04, 6, 16, Math.PI), mat(dress.colors.Hair ?? "#3a2418"));
+          const m = new THREE.Mesh(new THREE.TorusGeometry(w * 0.13, w * 0.04, 6, 16, Math.PI), mat(dress.extraColor ?? "#3a2418"));
           m.scale.y = 0.6;
           at(head, m, b.head.cx, b.head.bottom + hh * 0.3, b.head.front - w * 0.01);
           this.headParts.push(m);
@@ -392,19 +459,21 @@ export class Person {
         case "shades": {
           const g = new THREE.Group();
           const glass = new THREE.MeshPhysicalMaterial({ color: "#0b0b0d", roughness: 0.05, metalness: 0.6, clearcoat: 1 });
+          const e = eyeGap;
           for (const sx of [-1, 1]) {
-            const lens = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.13, w * 0.12, w * 0.03, 20), glass);
+            const lens = new THREE.Mesh(new THREE.CylinderGeometry(e * 0.4, e * 0.37, e * 0.06, 24), glass);
             lens.rotation.x = Math.PI / 2;
-            lens.scale.set(1.15, 1, 0.8);
-            lens.position.x = sx * w * 0.17;
+            lens.scale.set(1.2, 1, 0.85);
+            lens.position.x = (sx * e) / 2;
             g.add(lens);
-            const arm = new THREE.Mesh(new THREE.BoxGeometry(w * 0.02, w * 0.02, w * 0.5), mat("#111", 0.4));
-            arm.position.set(sx * w * 0.32, 0, -w * 0.25);
+            const arm = new THREE.Mesh(new THREE.BoxGeometry(e * 0.05, e * 0.05, e * 1.6), mat("#111", 0.4));
+            arm.position.set(sx * e * 1.0, e * 0.05, -e * 0.8);
             g.add(arm);
           }
-          const bridge = new THREE.Mesh(new THREE.BoxGeometry(w * 0.12, w * 0.02, w * 0.02), mat("#111", 0.4));
+          const bridge = new THREE.Mesh(new THREE.BoxGeometry(e * 0.3, e * 0.05, e * 0.05), mat("#111", 0.4));
+          bridge.position.y = e * 0.08;
           g.add(bridge);
-          at(head, g, b.head.cx, b.head.bottom + hh * 0.52, b.head.front + w * 0.01);
+          at(head, g, eyes.x, eyes.y, eyes.z + e * 0.42);
           this.headParts.push(g);
           break;
         }
@@ -418,20 +487,26 @@ export class Person {
       }
     }
 
-    // The right arm, for hand signals. three.js drops the dot from bone names.
-    const arm = (n: string) => bone(`${n}R`) ?? bone(`${n}.R`) ?? bone(`${n}_R`);
-    const upper = arm("UpperArm");
-    const lower = arm("LowerArm");
-    const hand = arm("Palm") ?? arm("Wrist");
+    // The right arm and its fingers, for hand signals.
+    const upper = bone(BIP.upper);
+    const lower = bone(BIP.lower);
+    const hand = bone(BIP.hand);
     if (upper && lower && hand) this.arm = { upper, lower, hand };
-    this.headScale = head.scale.clone();
-
-    // Animations.
-    this.mixer = new THREE.AnimationMixer(model);
-    for (const clip of src.animations) {
-      // The legs' IK pole targets are not bones a player would notice; keep the clip whole.
-      this.actions.set(clip.name, this.mixer.clipAction(clip));
+    for (let f = 0; f < 5; f++) {
+      const segs = [`Bip01_R_Finger${f}`, `Bip01_R_Finger${f}1`, `Bip01_R_Finger${f}2`].map((n) => bone(n)).filter((b): b is THREE.Object3D => !!b);
+      this.fingers.push(segs.map((b) => ({ bone: b, rest: b.quaternion.clone() })));
     }
+    this.headScale = head.scale.clone();
+    // Upper lids: they close by sliding down the head bone's x.
+    for (const n of ["Bip01_LEyeBlinkTop", "Bip01_REyeBlinkTop"]) {
+      const lid = bone(n);
+      if (lid) this.lids.push({ bone: lid, rest: lid.position.clone() });
+    }
+    this.nextBlink = 1 + Math.random() * 4;
+
+    // Animations: the clips are shared, so bind each to this skeleton.
+    this.mixer = new THREE.AnimationMixer(model);
+    for (const clip of clipList) this.actions.set(clip.name, this.mixer.clipAction(clip));
   }
 
   has(name: string) {
@@ -452,10 +527,17 @@ export class Person {
     return next;
   }
 
+  /** Whether a one-shot gesture or a hand signal is under way. */
+  get busy() {
+    return this.gesturing || !!this.signalling;
+  }
+  private gesturing = false;
+
   /** Play a one-shot gesture, then go back to `idle`. */
   async gesture(name: string, idle: string) {
-    const a = this.play(name, 0.2, true);
+    const a = this.play(name, 0.4, true);
     if (!a) return;
+    this.gesturing = true;
     await new Promise<void>((resolve) => {
       const done = (e: { action: THREE.AnimationAction }) => {
         if (e.action !== a) return;
@@ -464,11 +546,22 @@ export class Person {
       };
       this.mixer.addEventListener("finished", done);
     });
-    this.play(idle, 0.3);
+    this.gesturing = false;
+    this.play(idle, 0.5);
   }
 
   update(dt: number) {
     this.mixer?.update(dt);
+    // Blink every few seconds, sometimes twice.
+    this.nextBlink -= dt;
+    if (this.nextBlink < 0) {
+      this.blinkT = 0;
+      this.nextBlink = Math.random() < 0.2 ? 0.35 : 2 + Math.random() * 4;
+    }
+    if (this.blinkT >= 0) this.blinkT += dt;
+    const shut = this.blinkT >= 0 && this.blinkT < 0.16 ? Math.sin((this.blinkT / 0.16) * Math.PI) : 0;
+    if (this.blinkT >= 0.16) this.blinkT = -1;
+    for (const { bone, rest } of this.lids) bone.position.set(rest.x - 1.25 * shut, rest.y, rest.z);
     if (this.head && this.headScale) {
       if (this.headHidden) this.head.scale.setScalar(1e-4);
       else this.head.scale.copy(this.headScale);
@@ -478,7 +571,10 @@ export class Person {
       s.t = Math.min(1, s.t + (dt * 1000) / s.ms);
       // Reach in, do the signal, put the hand back.
       const w = smooth(0, 0.18, s.t) * (1 - smooth(0.82, 1, s.t));
-      if (w > 0) this.reach(s.path(s.t), w);
+      if (w > 0) {
+        this.reach(s.path(s.t), w);
+        this.pose(s.pose, w);
+      }
       if (s.t >= 1) {
         this.signalling = null;
         s.done();
@@ -499,16 +595,36 @@ export class Person {
    * Make a hand signal: the right hand follows `path(t)` (world space, t from
    * 0 to 1) over `ms`, blended in and out over the animation underneath.
    */
-  signal(path: (t: number) => THREE.Vector3, ms = 1100): Promise<void> {
+  signal(path: (t: number) => THREE.Vector3, ms = 1100, pose: HandPose = "rest"): Promise<void> {
     this.signalling?.done();
     if (!this.arm) return Promise.resolve();
-    return new Promise((done) => (this.signalling = { path, ms, t: 0, done }));
+    return new Promise((done) => (this.signalling = { path, ms, t: 0, done, pose }));
+  }
+
+  /** Bend the right hand's fingers toward `pose`, by weight `w`, over the animation. */
+  private pose(name: HandPose, w: number) {
+    const p = POSES[name];
+    const q = new THREE.Quaternion();
+    this.fingers.forEach((segs, f) => {
+      segs.forEach(({ bone, rest }, k) => {
+        // Biped fingers bend about their local z; the thumb's first joint less.
+        const bend = p.curl[f] * (f === 0 ? [0.5, 0.8, 0.8] : [1.3, 1.5, 1.0])[k];
+        q.setFromAxisAngle(FINGER_BEND, -bend);
+        const target = rest.clone().multiply(q);
+        if (k === 0 && f > 0) target.multiply(new THREE.Quaternion().setFromAxisAngle(FINGER_SPREAD, (f - 2.5) * p.spread * 0.25));
+        bone.quaternion.slerp(target, w);
+      });
+    });
   }
 
   private arm: { upper: THREE.Object3D; lower: THREE.Object3D; hand: THREE.Object3D } | null = null;
+  private fingers: { bone: THREE.Object3D; rest: THREE.Quaternion }[][] = [];
+  private lids: { bone: THREE.Object3D; rest: THREE.Vector3 }[] = [];
+  private nextBlink = 3;
+  private blinkT = -1;
   private headScale: THREE.Vector3 | null = null;
   private headHidden = false;
-  private signalling: { path: (t: number) => THREE.Vector3; ms: number; t: number; done: () => void } | null = null;
+  private signalling: { path: (t: number) => THREE.Vector3; ms: number; t: number; done: () => void; pose: HandPose } | null = null;
 
   /** Two-bone IK: shoulder and elbow turned so the palm lands on `target`. */
   private reach(target: THREE.Vector3, w: number) {
@@ -538,6 +654,10 @@ export class Person {
     lower.updateMatrixWorld(true);
   }
 }
+
+/** Local axes of a Biped finger joint: it bends about z and spreads about y. */
+export const FINGER_BEND = new THREE.Vector3(0, 0, 1);
+export const FINGER_SPREAD = new THREE.Vector3(0, 1, 0);
 
 const smooth = (a: number, b: number, x: number) => {
   const t = THREE.MathUtils.clamp((x - a) / (b - a), 0, 1);
