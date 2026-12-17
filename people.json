@@ -1,0 +1,32 @@
+{
+  "avatars": [
+    { "name": "Female_Adult_11", "role": "dealer, saloon" },
+    { "name": "Business_Female_01", "role": "dealer, speakeasy" },
+    { "name": "Business_Female_04", "role": "dealer, Haneul City" },
+    { "name": "Business_Male_01", "role": "gambler, don, Silas" },
+    { "name": "Business_Male_02", "role": "torpedo, Uncle Zhang" },
+    { "name": "Business_Male_03", "role": "high roller, Dutch" },
+    { "name": "Business_Male_04", "role": "Doc Halloway, the Professor" },
+    { "name": "Business_Male_05", "role": "Sal" },
+    { "name": "Business_Male_06", "role": "whale" },
+    { "name": "Male_Adult_01", "role": "tourist" },
+    { "name": "Male_Adult_02", "role": "Two-Bit Pete" },
+    { "name": "Male_Adult_03", "role": "sheriff" },
+    { "name": "Male_Adult_05", "role": "outlaw, Viktor" },
+    { "name": "Male_Adult_06", "role": "Kid Delaney" },
+    { "name": "Male_Adult_07", "role": "bootlegger" },
+    { "name": "Male_Adult_09", "role": "Kenji" },
+    { "name": "Male_Adult_13", "role": "Lucky Louie" },
+    { "name": "Male_Adult_16", "role": "Brad" }
+  ],
+  "animations": [
+    { "file": "m_sit_table_idle_neutral_01", "clip": "sit_idle" },
+    { "file": "m_sit_table_breathe_01", "clip": "sit_breathe" },
+    { "file": "m_sit_table_idle_waiting_01", "clip": "sit_waiting" },
+    { "file": "m_sit_table_gestic_thoughtful", "clip": "sit_thoughtful" },
+    { "file": "m_sit_table_gestic_shrug_01", "clip": "sit_shrug" },
+    { "file": "f_idle_neutral_01", "clip": "stand_idle" },
+    { "file": "f_gestic_talk_neutral_01", "clip": "stand_talk" },
+    { "file": "f_wave_01", "clip": "stand_wave" }
+  ]
+}

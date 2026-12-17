@@ -11,7 +11,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "assets": "node scripts/fetch-assets.mjs"
+    "assets": "node scripts/fetch-assets.mjs",
+    "people": "node scripts/fetch-people.mjs"
   },
   "devDependencies": {
     "@gltf-transform/core": "^4.5.1",

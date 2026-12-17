@@ -1,32 +1,5 @@
 [
   {
-    "name": "player-man",
-    "title": "Man",
-    "author": "Quaternius",
-    "polyPizza": "HMnuH5geEG",
-    "animations": [
-      "Man_Sitting", "Man_Idle", "Man_Clapping", "Man_Standing"
-    ]
-  },
-  {
-    "name": "player-suit",
-    "title": "Man in Suit",
-    "author": "Quaternius",
-    "polyPizza": "mQnGoME1ez",
-    "animations": [
-      "Man_Sitting", "Man_Idle", "Man_Clapping", "Man_Standing"
-    ]
-  },
-  {
-    "name": "dealer-woman",
-    "title": "Animated Woman",
-    "author": "Quaternius",
-    "polyPizza": "nIItLV9nxS",
-    "animations": [
-      "Idle", "Idle_Neutral", "Interact", "Wave"
-    ]
-  },
-  {
     "name": "revolver",
     "title": "Revolver",
     "author": "Quaternius",
