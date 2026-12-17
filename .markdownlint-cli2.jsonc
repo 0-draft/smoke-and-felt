@@ -1,0 +1,13 @@
+{
+  // Self-contained on purpose: a public repo must not point at a config in
+  // anyone's home directory. Same rules as readme-casino.
+  "config": {
+    "default": true,
+    "MD013": false,
+    "MD024": false,
+    "MD036": false,
+    "MD041": false,
+    "MD060": false
+  },
+  "ignores": ["node_modules/**", "dist/**"]
+}
